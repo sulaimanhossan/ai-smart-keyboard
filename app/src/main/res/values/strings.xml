@@ -1,1 +1,8 @@
-placeholder
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AI Smart Keyboard</string>
+    <string name="settings_title">সেটিংস</string>
+    <string name="subtype_bn_phonetic_label">বাংলা (ফোনেটিক)</string>
+    <string name="subtype_bn_label">বাংলা</string>
+    <string name="subtype_en_label">English</string>
+</resources>
