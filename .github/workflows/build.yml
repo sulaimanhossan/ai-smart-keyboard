@@ -20,8 +20,12 @@ jobs:
 
       # No Gradle wrapper is committed; setup-gradle provides a Gradle
       # distribution on PATH so the build runs with plain `gradle`.
+      # Gradle is pinned to 8.9: AGP 8.5.x requires Gradle 8.x — the
+      # unpinned default (Gradle 9.x) fails in processDebugResources.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
 
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
