@@ -24,6 +24,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
@@ -31,13 +32,14 @@ import android.widget.Toast
  * AI Smart Keyboard — a Bengali & English system keyboard.
  *
  * Four layouts (phonetic Bengali with an Avro-style composing engine, direct
- * Bengali characters, English QWERTY, symbols) plus an emoji panel, all built
- * programmatically. The toolbar carries on-device next-word suggestions,
- * framework SpeechRecognizer voice typing, a clipboard chip and settings.
+ * Bengali characters, English QWERTY, symbols) plus a scrollable emoji panel
+ * and a clipboard-history panel, all built programmatically. The toolbar
+ * carries on-device suggestions that learn the user's own words, framework
+ * SpeechRecognizer voice typing, clipboard history and settings.
  */
 class AiKeyboardService : InputMethodService() {
 
-    enum class Mode { PHONETIC, DIRECT, ENGLISH, SYMBOLS, EMOJI }
+    enum class Mode { PHONETIC, DIRECT, ENGLISH, SYMBOLS, EMOJI, CLIPBOARD }
 
     private enum class KeyKind { TEXT, PHONETIC, BACKSPACE, ENTER, SHIFT, SPACE, GLOBE, MODE, SYMBOLS, ABC }
     private data class KeySpec(
@@ -51,7 +53,7 @@ class AiKeyboardService : InputMethodService() {
         val textSize: Float = 19f
     )
 
-    private enum class StripState { HIDDEN, SUGGESTIONS, CLIPBOARD, LISTENING }
+    private enum class StripState { HIDDEN, SUGGESTIONS, LISTENING }
 
     private data class Palette(
         val bg: Int, val keyBg: Int, val keyText: Int,
@@ -78,12 +80,34 @@ class AiKeyboardService : InputMethodService() {
         val BN_CONS3 = listOf("ফ", "ব", "ভ", "ম", "য", "র", "ল", "শ", "ষ")
         val BN_CONS4 = listOf("স", "হ", "ড়", "ঢ়", "য়", "ৎ", "ং", "ঃ", "ঁ")
         val BN_KAR = listOf("া", "ি", "ী", "ু", "ূ", "ৃ", "ে", "ৈ", "ো", "ৌ", "্")
+        // ~120 common emojis: faces, hands, hearts, symbols, objects, food, nature.
         val EMOJIS = listOf(
-            "😀", "😁", "😂", "🤣", "😊", "😍", "😘", "😎",
-            "🤔", "😴", "😢", "😭", "😡", "👍", "🙏", "❤️",
-            "💔", "🔥", "🎉", "✨", "🌙", "☀️", "⭐", "🍚",
-            "🐅", "🏏", "🚂", "🚌", "✈️", "📱", "💡", "✅",
-            "❌", "⚠️", "😷", "🥰", "😅", "🤲", "🕌", "📖"
+            // faces
+            "😀", "😁", "😂", "🤣", "😃", "😄", "😅", "😆",
+            "😉", "😊", "😋", "😎", "😍", "😘", "🥰", "😗",
+            "😙", "😚", "🙂", "🤗", "🤩", "🤔", "🤨", "😐",
+            "😑", "😶", "🙄", "😏", "😣", "😥", "😮", "😪",
+            "😴", "😌", "😛", "😜", "🤪", "😒", "😓", "😔",
+            "😕", "😟", "☹️", "😖", "😞", "😤", "😢", "😭",
+            "😱", "😳", "🥺", "😷", "🤒", "🤕",
+            // hands
+            "👍", "👎", "👏", "🙏", "🤲", "🤝", "👋", "✋",
+            "👌", "✌️", "🤞", "🙌", "👊", "✊",
+            // hearts
+            "❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍",
+            "💔", "💖",
+            // symbols & celebration
+            "🔥", "✨", "⭐", "🌙", "☀️", "✅", "❌", "⚠️",
+            "❓", "❗", "💯", "🎉",
+            // objects & places
+            "📱", "💡", "📖", "🕌", "📚", "✏️", "💰", "🏆",
+            "🎁", "🚂", "🚌", "✈️", "🏏", "⚽",
+            // food
+            "🍚", "🍛", "🍗", "🐟", "🍎", "🍌", "🍇", "🍉",
+            "☕", "🍵",
+            // nature & animals
+            "🐅", "🐄", "🐐", "🐓", "🐈", "🌹", "🌺", "🌴",
+            "🌾", "🌧️"
         )
     }
 
@@ -102,7 +126,7 @@ class AiKeyboardService : InputMethodService() {
 
     private var suggestionsOn = false
     private var stripState = StripState.HIDDEN
-    private var clipText = ""
+    private var learnedCounts: Map<String, Int> = emptyMap()
     private var listeningText = ""
     private var stripContainer: LinearLayout? = null
     private var expandRow: LinearLayout? = null
@@ -131,14 +155,15 @@ class AiKeyboardService : InputMethodService() {
 
     override fun onCreateInputView(): View {
         reloadPrefs()
-        if (mode == Mode.EMOJI) mode = prevMode
+        if (mode == Mode.EMOJI || mode == Mode.CLIPBOARD) mode = prevMode
         return buildAll()
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         reloadPrefs()
-        if (mode == Mode.EMOJI) mode = prevMode
+        captureClipboard()
+        if (mode == Mode.EMOJI || mode == Mode.CLIPBOARD) mode = prevMode
         setInputView(buildAll())
     }
 
@@ -158,6 +183,7 @@ class AiKeyboardService : InputMethodService() {
     private fun reloadPrefs() {
         dark = Prefs.darkTheme(this)
         numberRow = Prefs.numberRow(this)
+        learnedCounts = Prefs.learnedWords(this)
     }
 
     private fun refresh() {
@@ -201,18 +227,36 @@ class AiKeyboardService : InputMethodService() {
         root.addView(strip)
         renderStrip()
 
-        val rows = when (mode) {
-            Mode.PHONETIC -> phoneticRows()
-            Mode.DIRECT -> directRows()
-            Mode.ENGLISH -> englishRows()
-            Mode.SYMBOLS -> symbolsRows()
-            Mode.EMOJI -> emojiRows()
-        }
-        for ((i, row) in rows.withIndex()) {
-            val h = if (mode != Mode.EMOJI && i == 0 && row.size >= 10 && mode != Mode.DIRECT &&
-                (numberRow || mode == Mode.SYMBOLS) && row.all { it.kind == KeyKind.TEXT }
-            ) smallRowHeight() else keyHeight()
-            root.addView(buildRow(row, h))
+        when (mode) {
+            Mode.EMOJI -> {
+                // Scrollable emoji grid; the control row stays fixed below it.
+                val scroll = ScrollView(this)
+                val grid = LinearLayout(this)
+                grid.orientation = LinearLayout.VERTICAL
+                for (row in emojiGridRows()) grid.addView(buildRow(row, keyHeight()))
+                scroll.addView(grid)
+                scroll.layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, keyHeight() * 3 + dp(12)
+                )
+                root.addView(scroll)
+                root.addView(buildRow(emojiControlRow(), keyHeight()))
+            }
+            Mode.CLIPBOARD -> root.addView(buildClipboardPanel())
+            else -> {
+                val rows = when (mode) {
+                    Mode.PHONETIC -> phoneticRows()
+                    Mode.DIRECT -> directRows()
+                    Mode.ENGLISH -> englishRows()
+                    Mode.SYMBOLS -> symbolsRows()
+                    else -> phoneticRows() // EMOJI / CLIPBOARD handled above
+                }
+                for ((i, row) in rows.withIndex()) {
+                    val h = if (i == 0 && row.size >= 10 && mode != Mode.DIRECT &&
+                        (numberRow || mode == Mode.SYMBOLS) && row.all { it.kind == KeyKind.TEXT }
+                    ) smallRowHeight() else keyHeight()
+                    root.addView(buildRow(row, h))
+                }
+            }
         }
         return root
     }
@@ -339,7 +383,7 @@ class AiKeyboardService : InputMethodService() {
         bar.addView(emoji)
 
         val clip = toolbarButton("📋")
-        clip.setOnClickListener { tick(); showClipboard() }
+        clip.setOnClickListener { tick(); openClipboardPanel() }
         bar.addView(clip)
 
         val settings = toolbarButton("⚙")
@@ -400,25 +444,14 @@ class AiKeyboardService : InputMethodService() {
         when (state) {
             StripState.SUGGESTIONS -> {
                 val bengali = mode == Mode.PHONETIC || mode == Mode.DIRECT
-                for (word in Suggestions.forContext(bengali, lastWord)) {
+                val prefix = when (mode) {
+                    Mode.PHONETIC ->
+                        if (buffer.isNotEmpty()) PhoneticEngine.transliterate(buffer.toString()) else ""
+                    else -> currentWord.toString()
+                }
+                for (word in Suggestions.forContext(bengali, lastWord, prefix, learnedCounts)) {
                     container.addView(chip(word) { applySuggestion(word) })
                 }
-            }
-            StripState.CLIPBOARD -> {
-                val label = TextView(this)
-                label.text = "ক্লিপবোর্ড:"
-                label.textSize = 13f
-                label.setTextColor(p.specialText)
-                label.setPadding(dp(4), dp(8), dp(4), 0)
-                container.addView(label)
-                val shown = if (clipText.length > 60) clipText.substring(0, 60) + "…" else clipText
-                container.addView(chip(shown) {
-                    commitBufferIfPhonetic()
-                    commitText(clipText)
-                    currentWord.setLength(0)
-                    stripState = if (suggestionsOn) StripState.SUGGESTIONS else StripState.HIDDEN
-                    renderStrip()
-                })
             }
             StripState.LISTENING -> {
                 val tv = TextView(this)
@@ -466,6 +499,7 @@ class AiKeyboardService : InputMethodService() {
         }
         ic.commitText("$word ", 1)
         lastWord = word
+        learn(word)
         if (stripState == StripState.SUGGESTIONS) renderStrip()
     }
 
@@ -557,21 +591,17 @@ class AiKeyboardService : InputMethodService() {
         )
     }
 
-    private fun emojiRows(): List<List<KeySpec>> {
-        val rows = ArrayList<List<KeySpec>>()
-        for (chunk in EMOJIS.chunked(8)) {
-            rows.add(chunk.map { KeySpec(it, KeyKind.TEXT, value = it, textSize = 22f) })
+    private fun emojiGridRows(): List<List<KeySpec>> =
+        EMOJIS.chunked(8).map { chunk ->
+            chunk.map { KeySpec(it, KeyKind.TEXT, value = it, textSize = 22f) }
         }
-        rows.add(
-            listOf(
-                KeySpec("ABC", KeyKind.ABC, weight = 1.6f, special = true, textSize = 15f),
-                backspaceKey(1.3f),
-                KeySpec("", KeyKind.SPACE, weight = 4.2f),
-                KeySpec("⏎", KeyKind.ENTER, weight = 1.3f, special = true, textSize = 17f)
-            )
-        )
-        return rows
-    }
+
+    private fun emojiControlRow(): List<KeySpec> = listOf(
+        KeySpec("ABC", KeyKind.ABC, weight = 1.6f, special = true, textSize = 15f),
+        backspaceKey(1.3f),
+        KeySpec("", KeyKind.SPACE, weight = 4.2f),
+        KeySpec("⏎", KeyKind.ENTER, weight = 1.3f, special = true, textSize = 17f)
+    )
 
     // ------------------------------------------------------------------ key actions
 
@@ -582,6 +612,7 @@ class AiKeyboardService : InputMethodService() {
             KeyKind.PHONETIC -> {
                 buffer.append(spec.value)
                 refreshComposing()
+                if (stripState == StripState.SUGGESTIONS) renderStrip()
             }
             KeyKind.SPACE -> onSpace()
             KeyKind.ENTER -> onEnter()
@@ -628,6 +659,7 @@ class AiKeyboardService : InputMethodService() {
         commitText(spec.value)
         if (spec.letter) {
             currentWord.append(spec.value)
+            if (stripState == StripState.SUGGESTIONS) renderStrip()
             if (mode == Mode.ENGLISH && shiftState == 1) {
                 shiftState = 0
                 refresh()
@@ -671,11 +703,13 @@ class AiKeyboardService : InputMethodService() {
             } else {
                 refreshComposing()
             }
+            if (stripState == StripState.SUGGESTIONS) renderStrip()
             return
         }
         ic.deleteSurroundingText(1, 0)
         if (currentWord.isNotEmpty()) {
             currentWord.deleteCharAt(currentWord.length - 1)
+            if (stripState == StripState.SUGGESTIONS) renderStrip()
         } else if (lastWord.isNotEmpty()) {
             lastWord = ""
             if (stripState == StripState.SUGGESTIONS) renderStrip()
@@ -684,10 +718,21 @@ class AiKeyboardService : InputMethodService() {
 
     private fun endWord() {
         if (currentWord.isNotEmpty()) {
-            lastWord = currentWord.toString()
+            val word = currentWord.toString()
+            lastWord = word
+            learn(word)
             currentWord.setLength(0)
         }
         if (stripState == StripState.SUGGESTIONS) renderStrip()
+    }
+
+    /** Counts a committed word into the on-device learned frequency map. */
+    private fun learn(word: String) {
+        val updated = WordLearner.record(learnedCounts, word)
+        if (updated != learnedCounts) {
+            learnedCounts = updated
+            Prefs.saveLearnedWords(this, updated)
+        }
     }
 
     // ------------------------------------------------------------------ composing / commit helpers
@@ -713,24 +758,121 @@ class AiKeyboardService : InputMethodService() {
         ic.finishComposingText()
         buffer.setLength(0)
         lastWord = bn
+        learn(bn)
         if (stripState == StripState.SUGGESTIONS) renderStrip()
     }
 
     // ------------------------------------------------------------------ clipboard
 
-    private fun showClipboard() {
-        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = cm.primaryClip
-        val text = if (clip != null && clip.itemCount > 0) {
-            clip.getItemAt(0).coerceToText(this)?.toString()
-        } else null
-        if (text.isNullOrEmpty()) {
-            toast("ক্লিপবোর্ড খালি")
-        } else {
-            clipText = text
-            stripState = StripState.CLIPBOARD
-            renderStrip()
+    /**
+     * Reads the current primary clip and pushes it into the stored history.
+     * Called when the keyboard opens and when the panel opens — the moments
+     * the IME window has focus and clipboard reads are allowed. All failures
+     * (no clip, non-text clip, platform restriction) are ignored quietly.
+     */
+    private fun captureClipboard() {
+        try {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = cm.primaryClip ?: return
+            if (clip.itemCount == 0) return
+            val text = clip.getItemAt(0).coerceToText(this)?.toString() ?: return
+            if (text.isBlank()) return
+            val history = Prefs.clipHistory(this)
+            val updated = ClipHistory.push(history, text)
+            if (updated != history) Prefs.saveClipHistory(this, updated)
+        } catch (e: Exception) { /* clipboard access is best-effort */ }
+    }
+
+    private fun openClipboardPanel() {
+        commitBufferIfPhonetic()
+        captureClipboard()
+        if (mode != Mode.CLIPBOARD) {
+            if (mode != Mode.EMOJI) prevMode = mode
+            mode = Mode.CLIPBOARD
         }
+        refresh()
+    }
+
+    private fun buildClipboardPanel(): View {
+        val p = palette
+        val panel = LinearLayout(this)
+        panel.orientation = LinearLayout.VERTICAL
+
+        val history = Prefs.clipHistory(this)
+        val scroll = ScrollView(this)
+        val list = LinearLayout(this)
+        list.orientation = LinearLayout.VERTICAL
+        list.setPadding(dp(4), dp(2), dp(4), dp(2))
+        if (history.isEmpty()) {
+            val empty = TextView(this)
+            empty.text = "ক্লিপবোর্ড খালি"
+            empty.textSize = 15f
+            empty.setTextColor(p.specialText)
+            empty.setPadding(dp(8), dp(16), dp(8), dp(16))
+            list.addView(empty)
+        } else {
+            for (item in history) {
+                list.addView(clipboardItem(item))
+            }
+            val clear = Button(this)
+            clear.text = "🗑 মুছে ফেলো"
+            clear.textSize = 14f
+            clear.isAllCaps = false
+            clear.minWidth = 0
+            clear.minimumWidth = 0
+            clear.background = rounded(p.specialBg)
+            clear.setTextColor(p.specialText)
+            val clp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(if (isLandscape()) 36 else 42)
+            )
+            clp.topMargin = dp(6)
+            clear.layoutParams = clp
+            clear.setOnClickListener {
+                tick()
+                Prefs.saveClipHistory(this, emptyList())
+                refresh()
+            }
+            list.addView(clear)
+        }
+        scroll.addView(list)
+        scroll.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, keyHeight() * 3 + dp(12)
+        )
+        panel.addView(scroll)
+        panel.addView(buildRow(emojiControlRow(), keyHeight()))
+        return panel
+    }
+
+    private fun clipboardItem(text: String): Button {
+        val p = palette
+        val b = Button(this)
+        b.text = text.replace('\n', ' ')
+        b.textSize = 15f
+        b.isAllCaps = false
+        b.minWidth = 0
+        b.minimumWidth = 0
+        b.setSingleLine(false)
+        b.maxLines = 2
+        b.ellipsize = android.text.TextUtils.TruncateAt.END
+        b.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+        b.setPadding(dp(12), 0, dp(12), 0)
+        b.background = rounded(p.chipBg, 10)
+        b.setTextColor(p.keyText)
+        val lp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(if (isLandscape()) 40 else 48)
+        )
+        lp.topMargin = dp(3)
+        lp.bottomMargin = dp(3)
+        b.layoutParams = lp
+        b.setOnClickListener {
+            tick()
+            commitText(text)
+            currentWord.setLength(0)
+            lastWord = text.trim().split(" ").lastOrNull() ?: ""
+            mode = prevMode
+            refresh()
+        }
+        return b
     }
 
     // ------------------------------------------------------------------ voice typing
