@@ -13,10 +13,12 @@ dark theme by default with a light theme in Settings.
 - **Bengali Direct** — full character layout: digits ১-০, vowels, four
   consonant rows, and the kar/hasant row (্) for যুক্তাক্ষর.
 - **English QWERTY** — one-tap shift, double-tap caps lock, number row.
-- **Symbols layout** and an **emoji panel**.
-- **Toolbar** — AI button (on-device next-word suggestions from a built-in
+- **Symbols layout** and a **scrollable emoji panel** (~120 emojis).
+- **Toolbar** — AI button (on-device suggestions that *learn the words you
+  type* — a private on-device frequency map ranked ahead of the built-in
   Bengali + English word list), voice typing (Android SpeechRecognizer,
-  bn_BD), clipboard chip paste, Settings shortcut, and an expand row with a
+  bn_BD), clipboard **history** panel (last 10 copied texts, one-tap paste,
+  clear-all), Settings shortcut, and an expand row with a
   theme toggle and a translation button (cloud AI translation is not faked —
   it honestly reports that setup is pending).
 - **Onboarding + Settings** — enable/pick the keyboard, grant the mic;
