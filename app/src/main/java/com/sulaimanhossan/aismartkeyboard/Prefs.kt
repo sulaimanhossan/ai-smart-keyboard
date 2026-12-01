@@ -16,6 +16,15 @@ object Prefs {
     fun setNumberRow(ctx: Context, v: Boolean) =
         prefs(ctx).edit().putBoolean("number_row", v).apply()
 
+    /**
+     * The direct-Bengali layout's own number row. OFF by default — the direct
+     * layout already has 7 rows without it, and Bengali digits stay one tap
+     * away in the ?123 symbols layout. The Settings toggle turns it back on.
+     */
+    fun numberRowDirect(ctx: Context): Boolean = prefs(ctx).getBoolean("number_row_direct", false)
+    fun setNumberRowDirect(ctx: Context, v: Boolean) =
+        prefs(ctx).edit().putBoolean("number_row_direct", v).apply()
+
     fun vibrate(ctx: Context): Boolean = prefs(ctx).getBoolean("vibrate", true)
     fun setVibrate(ctx: Context, v: Boolean) =
         prefs(ctx).edit().putBoolean("vibrate", v).apply()

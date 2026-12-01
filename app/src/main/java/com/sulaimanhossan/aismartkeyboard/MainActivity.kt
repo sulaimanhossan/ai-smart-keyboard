@@ -28,12 +28,13 @@ class MainActivity : Activity() {
         val title = TextView(this)
         title.text = "AI Smart Keyboard"
         title.textSize = 26f
-        title.setTypeface(title.typeface, android.graphics.Typeface.BOLD)
+        title.typeface = Fonts.medium(this)
         root.addView(title)
 
         val subtitle = TextView(this)
         subtitle.text = "স্মার্ট বাংলা ও ইংরেজি কিবোর্ড — ফোনেটিক বাংলা, সরাসরি বাংলা অক্ষর, ভয়েস টাইপিং আর AI সাজেশন।"
         subtitle.textSize = 15f
+        subtitle.typeface = Fonts.regular(this)
         subtitle.setPadding(0, dp(8), 0, 0)
         root.addView(subtitle)
 
@@ -43,17 +44,20 @@ class MainActivity : Activity() {
             "২. দ্বিতীয় বাটনে চেপে বর্তমান কিবোর্ড হিসেবে AI Smart Keyboard বেছে নাও।\n" +
             "৩. ভয়েস টাইপিং চাইলে মাইকের অনুমতি দাও।"
         steps.textSize = 15f
+        steps.typeface = Fonts.regular(this)
         steps.setPadding(0, dp(16), 0, 0)
         root.addView(steps)
 
         val status = TextView(this)
         status.textSize = 14f
+        status.typeface = Fonts.regular(this)
         status.setPadding(0, dp(16), dp(4), dp(8))
         statusView = status
         root.addView(status)
 
         val enableBtn = Button(this)
         enableBtn.text = "১. কিবোর্ড চালু করো"
+        enableBtn.typeface = Fonts.medium(this)
         enableBtn.setOnClickListener {
             startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
         }
@@ -61,6 +65,7 @@ class MainActivity : Activity() {
 
         val pickBtn = Button(this)
         pickBtn.text = "২. কিবোর্ড বেছে নাও"
+        pickBtn.typeface = Fonts.medium(this)
         pickBtn.setOnClickListener {
             val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
             imm.showInputMethodPicker()
@@ -69,6 +74,7 @@ class MainActivity : Activity() {
 
         val micBtn = Button(this)
         micBtn.text = "মাইকের অনুমতি দাও (ভয়েস টাইপিং)"
+        micBtn.typeface = Fonts.medium(this)
         micBtn.setOnClickListener {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 Toast.makeText(this, "মাইকের অনুমতি ইতিমধ্যে দেওয়া আছে", Toast.LENGTH_SHORT).show()
@@ -80,6 +86,7 @@ class MainActivity : Activity() {
 
         val settingsBtn = Button(this)
         settingsBtn.text = "সেটিংস"
+        settingsBtn.typeface = Fonts.medium(this)
         settingsBtn.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }

@@ -36,6 +36,11 @@ import android.widget.Toast
  * and a clipboard-history panel, all built programmatically. The toolbar
  * carries on-device suggestions that learn the user's own words, framework
  * SpeechRecognizer voice typing, clipboard history and settings.
+ *
+ * Design (v1.2): every label is set in the embedded Noto Sans Bengali
+ * typefaces (see [Fonts]) on one geometry system — 54dp letter/kar rows,
+ * a 44dp digit row, uniform 6dp gaps, 10dp corner radius — and the direct
+ * layout drops its persistent digit row by default to stay at 7 rows.
  */
 class AiKeyboardService : InputMethodService() {
 
@@ -50,7 +55,7 @@ class AiKeyboardService : InputMethodService() {
         val special: Boolean = false,
         val letter: Boolean = false,
         val commitFirst: Boolean = false,
-        val textSize: Float = 19f
+        val textSize: Float = 22f
     )
 
     private enum class StripState { HIDDEN, SUGGESTIONS, LISTENING }
@@ -122,6 +127,7 @@ class AiKeyboardService : InputMethodService() {
 
     private var dark = true
     private var numberRow = true
+    private var numberRowDirect = false
     private val palette: Palette get() = if (dark) darkPalette else lightPalette
 
     private var suggestionsOn = false
@@ -183,6 +189,7 @@ class AiKeyboardService : InputMethodService() {
     private fun reloadPrefs() {
         dark = Prefs.darkTheme(this)
         numberRow = Prefs.numberRow(this)
+        numberRowDirect = Prefs.numberRowDirect(this)
         learnedCounts = Prefs.learnedWords(this)
     }
 
@@ -196,10 +203,12 @@ class AiKeyboardService : InputMethodService() {
     private fun isLandscape(): Boolean =
         resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    private fun keyHeight(): Int = dp(if (isLandscape()) 42 else 56)
-    private fun smallRowHeight(): Int = dp(if (isLandscape()) 34 else 44)
+    // One geometry system for the whole keyboard: letter/kar rows 54dp,
+    // the (optional) digit row 44dp, uniform 6dp gaps, 10dp corner radius.
+    private fun keyHeight(): Int = dp(if (isLandscape()) 40 else 54)
+    private fun digitRowHeight(): Int = dp(if (isLandscape()) 34 else 44)
 
-    private fun rounded(color: Int, radiusDp: Int = 8): GradientDrawable {
+    private fun rounded(color: Int, radiusDp: Int = 10): GradientDrawable {
         val d = GradientDrawable()
         d.shape = GradientDrawable.RECTANGLE
         d.cornerRadius = dp(radiusDp).toFloat()
@@ -251,10 +260,16 @@ class AiKeyboardService : InputMethodService() {
                     else -> phoneticRows() // EMOJI / CLIPBOARD handled above
                 }
                 for ((i, row) in rows.withIndex()) {
-                    val h = if (i == 0 && row.size >= 10 && mode != Mode.DIRECT &&
-                        (numberRow || mode == Mode.SYMBOLS) && row.all { it.kind == KeyKind.TEXT }
-                    ) smallRowHeight() else keyHeight()
-                    root.addView(buildRow(row, h))
+                    // Only the first row can be a digit row, and only where
+                    // that layout's number-row setting is on (the symbols
+                    // layout always opens with its digit row).
+                    val isDigitRow = i == 0 && when (mode) {
+                        Mode.PHONETIC, Mode.ENGLISH -> numberRow
+                        Mode.DIRECT -> numberRowDirect
+                        Mode.SYMBOLS -> true
+                        else -> false
+                    }
+                    root.addView(buildRow(row, if (isDigitRow) digitRowHeight() else keyHeight()))
                 }
             }
         }
@@ -265,7 +280,7 @@ class AiKeyboardService : InputMethodService() {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, heightPx)
-        lp.topMargin = dp(5)
+        lp.topMargin = dp(6)
         row.layoutParams = lp
         row.setPadding(dp(2), 0, dp(2), 0)
         for (spec in specs) row.addView(makeKey(spec, heightPx))
@@ -277,6 +292,8 @@ class AiKeyboardService : InputMethodService() {
         val b = Button(this)
         b.text = spec.label
         b.textSize = spec.textSize
+        b.typeface = if (spec.special) Fonts.medium(this) else Fonts.regular(this)
+        b.setSingleLine(true)
         b.isAllCaps = false
         b.minWidth = 0
         b.minimumWidth = 0
@@ -334,6 +351,8 @@ class AiKeyboardService : InputMethodService() {
         val b = Button(this)
         b.text = label
         b.textSize = size
+        b.typeface = Fonts.medium(this)
+        b.setSingleLine(true)
         b.isAllCaps = false
         b.minWidth = 0
         b.minimumWidth = 0
@@ -353,7 +372,7 @@ class AiKeyboardService : InputMethodService() {
         bar.orientation = LinearLayout.HORIZONTAL
         bar.setPadding(dp(2), 0, dp(2), 0)
 
-        val ai = toolbarButton("AI ✦", 14f)
+        val ai = toolbarButton("AI ✦", 15f)
         if (suggestionsOn) {
             ai.background = rounded(p.accent)
             ai.setTextColor(Color.WHITE)
@@ -411,13 +430,13 @@ class AiKeyboardService : InputMethodService() {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.setPadding(dp(2), dp(4), dp(2), 0)
-        val translate = toolbarButton("🌐 অনুবাদ", 14f)
+        val translate = toolbarButton("🌐 অনুবাদ", 15f)
         translate.setOnClickListener {
             tick()
             toast("ক্লাউড AI অনুবাদ চালু করতে সেটআপ লাগবে — এখনো চালু হয়নি")
         }
         row.addView(translate)
-        val theme = toolbarButton(if (dark) "☀️ লাইট থিম" else "🌙 ডার্ক থিম", 14f)
+        val theme = toolbarButton(if (dark) "☀️ লাইট থিম" else "🌙 ডার্ক থিম", 15f)
         theme.setOnClickListener {
             tick()
             dark = !dark
@@ -456,7 +475,8 @@ class AiKeyboardService : InputMethodService() {
             StripState.LISTENING -> {
                 val tv = TextView(this)
                 tv.text = if (listeningText.isEmpty()) "🎤 শুনছি… বলুন" else "🎤 $listeningText"
-                tv.textSize = 15f
+                tv.textSize = 16f
+                tv.typeface = Fonts.regular(this)
                 tv.setTextColor(p.stripText)
                 tv.setPadding(dp(8), dp(8), dp(8), dp(8))
                 container.addView(tv)
@@ -469,7 +489,9 @@ class AiKeyboardService : InputMethodService() {
         val p = palette
         val b = Button(this)
         b.text = text
-        b.textSize = 15f
+        b.textSize = 16f
+        b.typeface = Fonts.medium(this)
+        b.setSingleLine(true)
         b.isAllCaps = false
         b.minWidth = 0
         b.minimumWidth = 0
@@ -516,21 +538,21 @@ class AiKeyboardService : InputMethodService() {
         }
 
     private fun shiftKey(): KeySpec =
-        KeySpec(if (shiftState == 2) "⇪" else "⇧", KeyKind.SHIFT, weight = 1.5f, special = true, textSize = 17f)
+        KeySpec(if (shiftState == 2) "⇪" else "⇧", KeyKind.SHIFT, weight = 1.5f, special = true, textSize = 19f)
 
-    private fun backspaceKey(w: Float = 1.5f): KeySpec =
-        KeySpec("⌫", KeyKind.BACKSPACE, weight = w, special = true, textSize = 17f)
+    private fun backspaceKey(w: Float = 1.5f, size: Float = 19f): KeySpec =
+        KeySpec("⌫", KeyKind.BACKSPACE, weight = w, special = true, textSize = size)
 
     private fun bottomRow(modeLabel: String, period: String): List<KeySpec> {
         val commitFirst = mode == Mode.PHONETIC
         return listOf(
-            KeySpec("🌐", KeyKind.GLOBE, weight = 1.1f, special = true, textSize = 15f),
-            KeySpec(modeLabel, KeyKind.MODE, weight = 1.3f, special = true, textSize = 14f),
-            KeySpec("?123", KeyKind.SYMBOLS, weight = 1.1f, special = true, textSize = 14f),
-            KeySpec(",", KeyKind.TEXT, value = ",", weight = 0.8f, commitFirst = commitFirst),
+            KeySpec("🌐", KeyKind.GLOBE, weight = 1.1f, special = true, textSize = 16f),
+            KeySpec(modeLabel, KeyKind.MODE, weight = 1.3f, special = true, textSize = 15f),
+            KeySpec("?123", KeyKind.SYMBOLS, weight = 1.1f, special = true, textSize = 15f),
+            KeySpec(",", KeyKind.TEXT, value = ",", weight = 0.8f, commitFirst = commitFirst, textSize = 17f),
             KeySpec("", KeyKind.SPACE, weight = 4.2f),
-            KeySpec(period, KeyKind.TEXT, value = period, weight = 0.8f, commitFirst = commitFirst),
-            backspaceKey(1.3f),
+            KeySpec(period, KeyKind.TEXT, value = period, weight = 0.8f, commitFirst = commitFirst, textSize = 17f),
+            backspaceKey(1.3f, 17f),
             KeySpec("⏎", KeyKind.ENTER, weight = 1.3f, special = true, textSize = 17f)
         )
     }
@@ -538,7 +560,7 @@ class AiKeyboardService : InputMethodService() {
     private fun phoneticRows(): List<List<KeySpec>> {
         val rows = ArrayList<List<KeySpec>>()
         if (numberRow) {
-            rows.add(BN_DIGITS.map { KeySpec(it, KeyKind.TEXT, value = it, commitFirst = true, textSize = 17f) })
+            rows.add(BN_DIGITS.map { KeySpec(it, KeyKind.TEXT, value = it, commitFirst = true, textSize = 18f) })
         }
         rows.add(letterRow("qwertyuiop", phonetic = true))
         rows.add(letterRow("asdfghjkl", phonetic = true))
@@ -548,24 +570,31 @@ class AiKeyboardService : InputMethodService() {
     }
 
     private fun directRows(): List<List<KeySpec>> {
-        fun textRow(chars: List<String>, size: Float = 19f): List<KeySpec> =
+        fun textRow(chars: List<String>, size: Float = 22f): List<KeySpec> =
             chars.map { KeySpec(it, KeyKind.TEXT, value = it, letter = true, textSize = size) }
-        return listOf(
-            textRow(BN_DIGITS, 17f),
-            textRow(BN_VOWELS, 18f),
-            textRow(BN_CONS1),
-            textRow(BN_CONS2),
-            textRow(BN_CONS3),
-            textRow(BN_CONS4),
-            textRow(BN_KAR, 18f),
-            bottomRow("EN", "।")
-        )
+        val rows = ArrayList<List<KeySpec>>()
+        // No persistent digit row by default (7 rows stay roomy); Bengali
+        // digits live in the ?123 layout, and Settings can bring the row back.
+        if (numberRowDirect) rows.add(textRow(BN_DIGITS, 18f))
+        rows.add(textRow(BN_VOWELS))
+        rows.add(textRow(BN_CONS1))
+        rows.add(textRow(BN_CONS2))
+        rows.add(textRow(BN_CONS3))
+        // ং ঃ ঁ are combining signs: render them enlarged like the kar row so
+        // they read as clear marks, not specks (see BN_KAR below).
+        rows.add(BN_CONS4.map { ch ->
+            val sign = ch == "ং" || ch == "ঃ" || ch == "ঁ"
+            KeySpec(ch, KeyKind.TEXT, value = ch, letter = true, textSize = if (sign) 25f else 22f)
+        })
+        rows.add(textRow(BN_KAR, 26f))
+        rows.add(bottomRow("EN", "।"))
+        return rows
     }
 
     private fun englishRows(): List<List<KeySpec>> {
         val rows = ArrayList<List<KeySpec>>()
         if (numberRow) {
-            rows.add("1234567890".map { KeySpec(it.toString(), KeyKind.TEXT, value = it.toString(), textSize = 17f) })
+            rows.add("1234567890".map { KeySpec(it.toString(), KeyKind.TEXT, value = it.toString(), textSize = 18f) })
         }
         rows.add(letterRow("qwertyuiop", phonetic = false))
         rows.add(letterRow("asdfghjkl", phonetic = false))
@@ -576,16 +605,16 @@ class AiKeyboardService : InputMethodService() {
 
     private fun symbolsRows(): List<List<KeySpec>> {
         fun symRow(chars: List<String>): List<KeySpec> =
-            chars.map { KeySpec(it, KeyKind.TEXT, value = it, textSize = 18f) }
+            chars.map { KeySpec(it, KeyKind.TEXT, value = it, textSize = 20f) }
         return listOf(
-            symRow("1234567890".map { it.toString() }),
+            symRow("1234567890".map { it.toString() }).map { it.copy(textSize = 18f) },
             symRow(listOf("!", "@", "#", "\$", "%", "^", "&", "*", "(", ")")),
             symRow(listOf("-", "=", "+", "/", "\\", "|", "_", "~", "`", ":")),
             symRow(listOf(";", "'", "\"", ",", ".", "?", "<", ">", "৳")),
             listOf(
                 KeySpec("ABC", KeyKind.ABC, weight = 1.6f, special = true, textSize = 15f),
                 KeySpec("", KeyKind.SPACE, weight = 4.2f),
-                backspaceKey(1.3f),
+                backspaceKey(1.3f, 17f),
                 KeySpec("⏎", KeyKind.ENTER, weight = 1.3f, special = true, textSize = 17f)
             )
         )
@@ -593,12 +622,12 @@ class AiKeyboardService : InputMethodService() {
 
     private fun emojiGridRows(): List<List<KeySpec>> =
         EMOJIS.chunked(8).map { chunk ->
-            chunk.map { KeySpec(it, KeyKind.TEXT, value = it, textSize = 22f) }
+            chunk.map { KeySpec(it, KeyKind.TEXT, value = it, textSize = 24f) }
         }
 
     private fun emojiControlRow(): List<KeySpec> = listOf(
         KeySpec("ABC", KeyKind.ABC, weight = 1.6f, special = true, textSize = 15f),
-        backspaceKey(1.3f),
+        backspaceKey(1.3f, 17f),
         KeySpec("", KeyKind.SPACE, weight = 4.2f),
         KeySpec("⏎", KeyKind.ENTER, weight = 1.3f, special = true, textSize = 17f)
     )
@@ -806,7 +835,8 @@ class AiKeyboardService : InputMethodService() {
         if (history.isEmpty()) {
             val empty = TextView(this)
             empty.text = "ক্লিপবোর্ড খালি"
-            empty.textSize = 15f
+            empty.textSize = 16f
+            empty.typeface = Fonts.regular(this)
             empty.setTextColor(p.specialText)
             empty.setPadding(dp(8), dp(16), dp(8), dp(16))
             list.addView(empty)
@@ -816,7 +846,9 @@ class AiKeyboardService : InputMethodService() {
             }
             val clear = Button(this)
             clear.text = "🗑 মুছে ফেলো"
-            clear.textSize = 14f
+            clear.textSize = 15f
+            clear.typeface = Fonts.medium(this)
+            clear.setSingleLine(true)
             clear.isAllCaps = false
             clear.minWidth = 0
             clear.minimumWidth = 0
@@ -848,6 +880,7 @@ class AiKeyboardService : InputMethodService() {
         val b = Button(this)
         b.text = text.replace('\n', ' ')
         b.textSize = 15f
+        b.typeface = Fonts.regular(this)
         b.isAllCaps = false
         b.minWidth = 0
         b.minimumWidth = 0
